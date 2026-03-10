@@ -3,20 +3,12 @@ from time import perf_counter
 from collections import deque
 from typing import List, Tuple, Optional, Set
 
-# from player import Player
-# from board import HexBoard
-from tests.stubs import Player, HexBoard
-
+from player import Player
+from board import HexBoard
 
 TIME_BUDGET = 4.85  # margen bajo 5s
 INF = 10**15
 WIN = 10**12
-TOPK_ROOT = 12         # candidatos en la raíz (tu jugada)
-TOPK_REPLY = 10        # candidatos en respuesta del rival
-ENDGAME_EMPTY_THRESHOLD = 12
-DEPTH_DEFAULT = 2
-DEPTH_ENDGAME = 3
-
 
 class SearchTimeout(Exception):
     pass
@@ -38,13 +30,13 @@ def choose_params(n: int, empties: int):
         topk_root, topk_reply = 10, 8
         t1, t2 = 70, 25
 
-    # depth según fase (vacías)
+    # depth según fase 
     if empties > t1:
         depth = 2
     elif empties > t2:
         depth = 3
     else:
-        depth = 4  # final (solo si el tiempo aguanta bien)
+        depth = 4 
 
     return topk_root, topk_reply, depth
 
@@ -89,7 +81,6 @@ def dist_bfs(grid: List[List[int]], pid: int) -> int:
       - celda propia: costo 0
       - celda vacía: costo 1
       - celda rival: bloqueada (no se puede pasar)
-    Usa 0-1 BFS (deque) porque los costos son 0 o 1.
     """
     n = len(grid)
     opp = other(pid)
@@ -162,7 +153,7 @@ def dist_bfs(grid: List[List[int]], pid: int) -> int:
                     else:
                         dq.append((rr, cc))
 
-    return INF  # no existe camino (bloqueo total)
+    return INF  # no existe camino 
 
 def find_immediate_win(grid, pid, moves):
     for mv in moves:
@@ -175,7 +166,7 @@ def find_immediate_win(grid, pid, moves):
 
 def evaluate(grid: List[List[int]], pid: int) -> int:
     """
-    Evaluación desde la perspectiva del jugador pid (el que queremos favorecer).
+    Evaluación desde la perspectiva del jugador pid
     Terminal:
       - si pid ya conectó => +WIN
       - si el rival conectó => -WIN
@@ -197,7 +188,7 @@ def fast_move_score(grid: List[List[int]], mv: Tuple[int, int], me: int) -> int:
     Score para ordenar candidatos:
       + vecinos propios (conectar)
       + vecinos del rival (bloquear)
-      + preferencia centro suave
+      + preferencia centro
     """
     n = len(grid)
     r, c = mv
@@ -287,6 +278,7 @@ def minimax(
     to_move: int,
     me: int,
     deadline: float,
+    topk_root, topk_reply, endgame_threshold,
 ) -> int:
     if perf_counter() >= deadline:
         raise SearchTimeout
@@ -296,14 +288,14 @@ def minimax(
         return evaluate(grid, to_move)
 
     # Si el tablero ya está muy lleno, explorar todo es barato y más exacto
-    if empties <= ENDGAME_EMPTY_THRESHOLD:
+    if empties <= endgame_threshold:
         moves = legal_moves(grid)
     else:
-        topk = TOPK_ROOT if to_move == me else TOPK_REPLY
+        topk = topk_root if to_move == me else topk_reply
         moves = candidate_moves(grid, to_move, topk)
 
     if not moves:
-        return evaluate(grid, me)
+        return evaluate(grid, to_move)
 
     best = -INF
     nxt = other(to_move)
@@ -313,7 +305,7 @@ def minimax(
             raise SearchTimeout
 
         apply_move(grid, mv, to_move)
-        val = -minimax(grid, depth - 1, -beta, -alpha, nxt, me, deadline)
+        val = -minimax(grid, depth - 1, -beta, -alpha, nxt, me, deadline, topk_root, topk_reply, endgame_threshold)
         undo_move(grid, mv)
 
         if val > best:
@@ -331,15 +323,16 @@ def choose_root_move(
     me: int,
     deadline: float,
     depth: int,
+    topk_root, topk_reply, endgame_threshold,
 ) -> Tuple[int, int]:
     # Candidatos en raíz (o centro si vacío)
     empties = count_empty(grid)
     if empties == 0:
         return (0, 0)
-    if empties <= ENDGAME_EMPTY_THRESHOLD:
+    if empties <= endgame_threshold:
         moves = legal_moves(grid)
     else:
-        moves = candidate_moves(grid, me, TOPK_ROOT)
+        moves = candidate_moves(grid, me, topk_root)
 
     # 1) ganar en 1
     mw = find_immediate_win(grid, me, moves)
@@ -348,7 +341,7 @@ def choose_root_move(
 
     # 2) bloquear win en 1 del rival
     opp = other(me)
-    opp_moves = candidate_moves(grid, opp, TOPK_REPLY)  # o legal_moves en final
+    opp_moves = candidate_moves(grid, opp, topk_reply)  # o legal_moves en final
     ow = find_immediate_win(grid, opp, opp_moves)
     if ow is not None and grid[ow[0]][ow[1]] == 0:
         return ow
@@ -378,7 +371,7 @@ def choose_root_move(
         if perf_counter() >= deadline:
             break
         apply_move(grid, mv, me)
-        val = -minimax(grid, depth - 1, -beta, -alpha, other(me), me, deadline)
+        val = -minimax(grid, depth - 1, -beta, -alpha, other(me), me, deadline, topk_root, topk_reply, endgame_threshold)
         undo_move(grid, mv)
 
         if val > best_val:
@@ -410,10 +403,10 @@ class SmartPlayer(Player):
             return (0, 0)
 
         empties = count_empty(grid)
-        depth = DEPTH_ENDGAME if empties <= ENDGAME_EMPTY_THRESHOLD else DEPTH_DEFAULT
+        topk_root, topk_reply, depth = choose_params(n, empties)
 
         try:
-            mv = choose_root_move(grid, me, deadline, depth)
+            mv = choose_root_move(grid, me, deadline, depth, topk_root, topk_reply, endgame_threshold=12)
             r, c = mv
             if not (0 <= r < n and 0 <= c < n) or grid[r][c] != 0:
                 return fallback
