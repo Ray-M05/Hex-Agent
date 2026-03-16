@@ -28,14 +28,18 @@ Esta heurística favorece:
 - ocupar posiciones cercanas al centro.
 
 ### 3. Función de evaluación
-Cuando la búsqueda alcanza el límite de profundidad, el estado del tablero se evalúa con una heurística de conexión.
+Cuando la búsqueda alcanza el límite de profundidad, el estado del tablero se evalúa con una heurística compuesta de conexión y soporte estructural.
 
 La evaluación calcula una distancia mínima de conexión para cada jugador:
 - una celda propia tiene costo 0,
 - una celda vacía tiene costo 1,
 - una celda rival se considera bloqueada.
 
-Con esto se estima cuántos pasos faltan para completar el camino ganador. El valor heurístico favorece los estados donde mi conexión está más avanzada que la del oponente.
+Con esto se estima cuántos pasos faltan para completar el camino ganador. El valor base favorece los estados donde mi conexión está más avanzada que la del oponente.
+
+Además, se mide cuántas casillas vacías tienen al menos dos vecinos propios, ya que esas posiciones suelen servir para consolidar cadenas, reforzar conexiones locales y crear puntos de unión útiles en jugadas futuras.
+
+De esta manera, la evaluación no solo considera qué tan cerca está cada jugador de conectar sus bordes, sino también qué tan sólida y prometedora es su estructura en el tablero.
 
 ### 4. Detección táctica inmediata
 Antes de lanzar la búsqueda completa, el jugador revisa:
@@ -46,3 +50,14 @@ Esto mejora la respuesta táctica y evita perder oportunidades simples.
 
 ### 5. Control de tiempo y robustez
 El jugador usa un presupuesto de tiempo por jugada inferior a 5 segundos. Si el tiempo se agota o ocurre algún problema durante la búsqueda, se devuelve una jugada válida de respaldo para evitar descalificación.
+
+## Resumen de la estrategia
+En conjunto, el jugador combina:
+- búsqueda Minimax con poda alpha-beta,
+- profundidad adaptativa,
+- selección heurística de candidatos,
+- evaluación basada en distancia de conexión y soporte estructural,
+- detección táctica inmediata,
+- control estricto del tiempo.
+
+Esto permite obtener un jugador competitivo, con buen balance entre calidad de decisión y eficiencia computacional.

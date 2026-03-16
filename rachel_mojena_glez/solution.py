@@ -1,7 +1,7 @@
 from __future__ import annotations
 from time import perf_counter
 from collections import deque
-from typing import List, Tuple, Optional, Set
+from typing import List, Tuple, Optional
 
 from player import Player
 from board import HexBoard
@@ -80,7 +80,7 @@ def dist_bfs(grid: List[List[int]], pid: int) -> int:
     Costo mínimo para conectar los bordes del jugador pid:
       - celda propia: costo 0
       - celda vacía: costo 1
-      - celda rival: bloqueada (no se puede pasar)
+      - celda rival: bloqueada
     """
     n = len(grid)
     opp = other(pid)
@@ -91,12 +91,11 @@ def dist_bfs(grid: List[List[int]], pid: int) -> int:
     def cell_cost(r: int, c: int) -> Optional[int]:
         v = grid[r][c]
         if v == opp:
-            return None  # bloqueada
-        return 0 if v == pid else 1  # propia=0, vacía=1
+            return None
+        return 0 if v == pid else 1
 
-    # Inicialización según el borde de inicio
     if pid == 1:
-        # izquierda -> derecha: start = col 0, goal = col n-1
+        # izquierda -> derecha
         for r in range(n):
             cost = cell_cost(r, 0)
             if cost is None:
@@ -123,9 +122,8 @@ def dist_bfs(grid: List[List[int]], pid: int) -> int:
                         dq.appendleft((rr, cc))
                     else:
                         dq.append((rr, cc))
-
     else:
-        # arriba -> abajo: start = row 0, goal = row n-1
+        # arriba -> abajo
         for c in range(n):
             cost = cell_cost(0, c)
             if cost is None:
@@ -164,14 +162,43 @@ def find_immediate_win(grid, pid, moves):
             return mv
     return None
 
+
+def support_potential(grid: List[List[int]], pid: int) -> int:
+    """
+    Evaluación:
+    cuenta casillas vacías que sirven como puntos de unión local,
+    es decir, vacías con 2 o más vecinos propios.
+    """
+    n = len(grid)
+    score = 0
+
+    for r in range(n):
+        for c in range(n):
+            if grid[r][c] != 0:
+                continue
+
+            own_adj = 0
+            for rr, cc in neighbors_evenr(r, c, n):
+                if grid[rr][cc] == pid:
+                    own_adj += 1
+
+            if own_adj >= 2:
+                score += 1
+                if own_adj >= 3:
+                    score += 1
+
+    return score
+
+
 def evaluate(grid: List[List[int]], pid: int) -> int:
     """
     Evaluación desde la perspectiva del jugador pid
     Terminal:
       - si pid ya conectó => +WIN
       - si el rival conectó => -WIN
-    No-terminal:
-      score = dist(rival) - dist(pid)
+    No terminal:
+      base = 10 * (dist(rival) - dist(pid))
+      extra = 2 * (support(pid) - support(rival))
     """
     opp = other(pid)
     d_pid = dist_bfs(grid, pid)
@@ -180,14 +207,17 @@ def evaluate(grid: List[List[int]], pid: int) -> int:
     d_opp = dist_bfs(grid, opp)
     if d_opp == 0:
         return -WIN
-    return 10 * (d_opp - d_pid)
+    
+    support_pid = support_potential(grid, pid)
+    support_opp = support_potential(grid, opp)
+    return 10 * (d_opp - d_pid) + 2 * (support_pid - support_opp)
 
 
 def fast_move_score(grid: List[List[int]], mv: Tuple[int, int], me: int) -> int:
     """
     Score para ordenar candidatos:
-      + vecinos propios (conectar)
-      + vecinos del rival (bloquear)
+      + vecinos propios
+      + vecinos del rival
       + preferencia centro
     """
     n = len(grid)
@@ -204,33 +234,28 @@ def fast_move_score(grid: List[List[int]], mv: Tuple[int, int], me: int) -> int:
             opp_adj += 1
 
     center = (n - 1) / 2.0
-    center_bonus = - (abs(r - center) + abs(c - center))  # más cerca al centro => mayor
+    center_bonus = -(abs(r - center) + abs(c - center))
 
-    # Pesos simples
     return 5 * own_adj + 4 * opp_adj + int(0.5 * center_bonus)
 
 
 def candidate_moves(grid: List[List[int]], me: int, topk: int) -> List[Tuple[int, int]]:
     """
     Genera candidatos sin explorar todo:
-    - Si tablero vacío o casi vacío: centro
-    - Si no: vacías adyacentes a cualquier ficha (mía o rival)
-    - Completa con centro si quedan pocas
+    - Si tablero vacío: centro
+    - Si no: vacías adyacentes a cualquier ficha
+    - Completa con cercanas al centro si faltan
     - Devuelve TOP-K ordenado por fast_move_score
     """
     n = len(grid)
 
-    # Si está vacío: juega centro directamente
     empties = count_empty(grid)
     if empties == n * n:
         mid = n // 2
         return [(mid, mid)]
 
-    # Recolectar vacías vecinas de fichas
     cand = set()
-
     stones = []
-    any_stone = False
     for r in range(n):
         for c in range(n):
             if grid[r][c] != 0:
@@ -240,20 +265,12 @@ def candidate_moves(grid: List[List[int]], me: int, topk: int) -> List[Tuple[int
         for a, b in neighbors_evenr(r, c, n):
             if grid[a][b] == 0:
                 cand.add((a, b))
-            # radio 2
             for x, y in neighbors_evenr(a, b, n):
                 if grid[x][y] == 0:
                     cand.add((x, y))
 
-    # Si por alguna razón no hay piedras (caso raro), usa centro
-    # if not any_stone:
-    #     mid = n // 2
-    #     return [(mid, mid)]
-
-    # Si quedó muy pequeño, completa con vacías cercanas al centro
     if len(cand) < topk:
         mid = n // 2
-        # espiral simple por filas/cols (suficiente)
         for dr in range(-n, n + 1):
             for dc in range(-n, n + 1):
                 r = mid + dr
@@ -287,7 +304,6 @@ def minimax(
     if depth == 0 or empties == 0:
         return evaluate(grid, to_move)
 
-    # Si el tablero ya está muy lleno, explorar todo es barato y más exacto
     if empties <= endgame_threshold:
         moves = legal_moves(grid)
     else:
@@ -325,7 +341,6 @@ def choose_root_move(
     depth: int,
     topk_root, topk_reply, endgame_threshold,
 ) -> Tuple[int, int]:
-    # Candidatos en raíz (o centro si vacío)
     empties = count_empty(grid)
     if empties == 0:
         return (0, 0)
@@ -341,11 +356,11 @@ def choose_root_move(
 
     # 2) bloquear win en 1 del rival
     opp = other(me)
-    opp_moves = candidate_moves(grid, opp, topk_reply)  # o legal_moves en final
+    opp_moves = candidate_moves(grid, opp, topk_reply)
     ow = find_immediate_win(grid, opp, opp_moves)
     if ow is not None and grid[ow[0]][ow[1]] == 0:
         return ow
-    
+
     moves.sort(key=lambda mv: fast_move_score(grid, mv, me), reverse=True)
 
     top = moves[:8]
@@ -360,7 +375,6 @@ def choose_root_move(
     scored.sort(reverse=True, key=lambda x: x[0])
     moves = [mv for _, mv in scored] + rest
 
-    # fallback: primera vacía
     fallback = moves[0] if moves else legal_moves(grid)[0]
 
     best_move = fallback
@@ -389,7 +403,6 @@ class SmartPlayer(Player):
         me = self.player_id
         deadline = perf_counter() + TIME_BUDGET
 
-        # fallback global: primera vacía del tablero
         n = len(grid)
         fallback: Optional[Tuple[int, int]] = None
         for r in range(n):
