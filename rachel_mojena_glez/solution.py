@@ -19,26 +19,19 @@ def other(pid: int) -> int:
 
 
 def choose_params(n: int, empties: int):
-    # TOPK según N
+    # TOPK según N y fase
     if n <= 7:
         topk_root, topk_reply = 14, 12
-        t1, t2 = 25, 10
     elif n == 9:
         topk_root, topk_reply = 12, 10
-        t1, t2 = 45, 18
     else:
         topk_root, topk_reply = 10, 8
-        t1, t2 = 70, 25
 
-    # depth según fase 
-    if empties > t1:
-        depth = 2
-    elif empties > t2:
-        depth = 3
-    else:
-        depth = 4 
+    if empties <= 12:
+        topk_root = min(topk_root + 2, empties)
+        topk_reply = min(topk_reply + 2, empties)
 
-    return topk_root, topk_reply, depth
+    return topk_root, topk_reply
 
 
 def neighbors_evenr(r: int, c: int, n: int) -> List[Tuple[int, int]]:
@@ -80,7 +73,7 @@ def dist_bfs(grid: List[List[int]], pid: int) -> int:
     Costo mínimo para conectar los bordes del jugador pid:
       - celda propia: costo 0
       - celda vacía: costo 1
-      - celda rival: bloqueada
+      - celda rival: inf
     """
     n = len(grid)
     opp = other(pid)
@@ -151,13 +144,15 @@ def dist_bfs(grid: List[List[int]], pid: int) -> int:
                     else:
                         dq.append((rr, cc))
 
-    return INF  # no existe camino 
+    return INF
 
 def find_immediate_win(grid, pid, moves):
     for mv in moves:
         apply_move(grid, mv, pid)
-        won = (dist_bfs(grid, pid) == 0)
-        undo_move(grid, mv)
+        try:
+            won = (dist_bfs(grid, pid) == 0)
+        finally:
+            undo_move(grid, mv)
         if won:
             return mv
     return None
@@ -165,9 +160,7 @@ def find_immediate_win(grid, pid, moves):
 
 def support_potential(grid: List[List[int]], pid: int) -> int:
     """
-    Evaluación:
-    cuenta casillas vacías que sirven como puntos de unión local,
-    es decir, vacías con 2 o más vecinos propios.
+    Cuenta casillas vacías que tienen 2 o más vecinos propios.
     """
     n = len(grid)
     score = 0
@@ -189,36 +182,120 @@ def support_potential(grid: List[List[int]], pid: int) -> int:
 
     return score
 
+def common_empty_neighbors(
+    grid: List[List[int]],
+    a: Tuple[int, int],
+    b: Tuple[int, int],
+) -> List[Tuple[int, int]]:
+    """
+    Devuelve las casillas vacías que son vecinas comunes de a y b.
+    """
+    n = len(grid)
+    na = set(neighbors_evenr(a[0], a[1], n))
+    nb = set(neighbors_evenr(b[0], b[1], n))
+
+    commons = []
+    for r, c in na & nb:
+        if grid[r][c] == 0:
+            commons.append((r, c))
+    return commons
+
+def bridge_creation_score(
+    grid: List[List[int]],
+    mv: Tuple[int, int],
+    me: int,
+    d_before: Optional[int] = None,
+) -> int:
+    """
+    Bonifica un puente si jugar mv reduce estrictamente
+    el camino de costo mínimo actual
+    """
+    if d_before is None:
+        d_before = dist_bfs(grid, me)
+
+    apply_move(grid, mv, me)
+    try:
+        d_after = dist_bfs(grid, me)
+    finally:
+        undo_move(grid, mv)
+
+    if d_after >= d_before:
+        return 0
+
+    n = len(grid)
+    r, c = mv
+    adj = set(neighbors_evenr(r, c, n))
+
+    nearby_my = set()
+    for ar, ac in adj:
+        for br, bc in neighbors_evenr(ar, ac, n):
+            if (br, bc) != (r, c) and grid[br][bc] == me:
+                nearby_my.add((br, bc))
+
+    score = 0
+
+    for s in nearby_my:
+        if s in adj:
+            continue
+
+        commons = common_empty_neighbors(grid, mv, s)
+        k = len(commons)
+
+        if k >= 2:
+            score += 8
+
+            sr, sc = s
+            if me == 1:
+                if abs(c - sc) >= abs(r - sr):
+                    score += 2
+            else:
+                if abs(r - sr) >= abs(c - sc):
+                    score += 2
+
+        elif k == 1:
+            score += 2
+
+    return score
+
 
 def evaluate(grid: List[List[int]], pid: int) -> int:
     """
-    Evaluación desde la perspectiva del jugador pid
+    Evaluación
     Terminal:
       - si pid ya conectó => +WIN
       - si el rival conectó => -WIN
     No terminal:
-      base = 10 * (dist(rival) - dist(pid))
-      extra = 2 * (support(pid) - support(rival))
+      base = 8 * dist(rival) - 12 * dist(pid)
+      extra = (support(pid) - support(rival))
     """
     opp = other(pid)
     d_pid = dist_bfs(grid, pid)
     if d_pid == 0:
         return +WIN
+
     d_opp = dist_bfs(grid, opp)
     if d_opp == 0:
         return -WIN
-    
+
     support_pid = support_potential(grid, pid)
     support_opp = support_potential(grid, opp)
-    return 10 * (d_opp - d_pid) + 2 * (support_pid - support_opp)
+
+    return 8 * d_opp - 12 * d_pid + (support_pid - support_opp)
 
 
-def fast_move_score(grid: List[List[int]], mv: Tuple[int, int], me: int) -> int:
+def fast_move_score(
+    grid: List[List[int]],
+    mv: Tuple[int, int],
+    me: int,
+    d_before: Optional[int] = None,
+) -> int:
     """
     Score para ordenar candidatos:
       + vecinos propios
       + vecinos del rival
       + preferencia centro
+      + bonus por tocar los bordes objetivo
+      + bonus por crear puentes ofensivos
     """
     n = len(grid)
     r, c = mv
@@ -236,7 +313,26 @@ def fast_move_score(grid: List[List[int]], mv: Tuple[int, int], me: int) -> int:
     center = (n - 1) / 2.0
     center_bonus = -(abs(r - center) + abs(c - center))
 
-    return 5 * own_adj + 4 * opp_adj + int(0.5 * center_bonus)
+    border_bonus = 0
+    if me == 1:
+        if c == 0 or c == n - 1:
+            border_bonus += 3
+    else:
+        if r == 0 or r == n - 1:
+            border_bonus += 3
+
+    if d_before is None:
+        d_before = dist_bfs(grid, me)
+
+    bridge_bonus = bridge_creation_score(grid, mv, me, d_before)
+
+    return (
+        5 * own_adj
+        + 2 * opp_adj
+        + int(0.5 * center_bonus)
+        + border_bonus
+        + bridge_bonus
+    )
 
 
 def candidate_moves(grid: List[List[int]], me: int, topk: int) -> List[Tuple[int, int]]:
@@ -283,7 +379,10 @@ def candidate_moves(grid: List[List[int]], me: int, topk: int) -> List[Tuple[int
                 break
 
     moves = list(cand)
-    moves.sort(key=lambda mv: fast_move_score(grid, mv, me), reverse=True)
+
+    d_before = dist_bfs(grid, me)
+    moves.sort(key=lambda mv: fast_move_score(grid, mv, me, d_before), reverse=True)
+
     return moves[:topk]
 
 
@@ -321,8 +420,10 @@ def minimax(
             raise SearchTimeout
 
         apply_move(grid, mv, to_move)
-        val = -minimax(grid, depth - 1, -beta, -alpha, nxt, me, deadline, topk_root, topk_reply, endgame_threshold)
-        undo_move(grid, mv)
+        try:
+            val = -minimax(grid, depth - 1, -beta, -alpha, nxt, me, deadline, topk_root, topk_reply, endgame_threshold)
+        finally:
+            undo_move(grid, mv)
 
         if val > best:
             best = val
@@ -344,38 +445,47 @@ def choose_root_move(
     empties = count_empty(grid)
     if empties == 0:
         return (0, 0)
-    if empties <= endgame_threshold:
-        moves = legal_moves(grid)
-    else:
-        moves = candidate_moves(grid, me, topk_root)
 
-    # 1) ganar en 1
-    mw = find_immediate_win(grid, me, moves)
+    all_moves = legal_moves(grid)
+
+    mw = find_immediate_win(grid, me, all_moves)
     if mw is not None:
         return mw
 
-    # 2) bloquear win en 1 del rival
     opp = other(me)
-    opp_moves = candidate_moves(grid, opp, topk_reply)
-    ow = find_immediate_win(grid, opp, opp_moves)
+    ow = find_immediate_win(grid, opp, all_moves)
     if ow is not None and grid[ow[0]][ow[1]] == 0:
         return ow
 
-    moves.sort(key=lambda mv: fast_move_score(grid, mv, me), reverse=True)
+    d_me = dist_bfs(grid, me)
+    d_opp = dist_bfs(grid, opp)
+    critical = (d_me <= 2 or d_opp <= 2)
+
+    if empties <= endgame_threshold or critical:
+        moves = all_moves
+    else:
+        moves = candidate_moves(grid, me, topk_root)
+
+    d_before_root = d_me
+    moves.sort(key=lambda mv: fast_move_score(grid, mv, me, d_before_root), reverse=True)
 
     top = moves[:8]
     rest = moves[8:]
 
     scored = []
     for mv in top:
+        if perf_counter() >= deadline:
+            raise SearchTimeout
         apply_move(grid, mv, me)
-        scored.append((evaluate(grid, me), mv))
-        undo_move(grid, mv)
+        try:
+            scored.append((evaluate(grid, me), mv))
+        finally:
+            undo_move(grid, mv)
 
     scored.sort(reverse=True, key=lambda x: x[0])
     moves = [mv for _, mv in scored] + rest
 
-    fallback = moves[0] if moves else legal_moves(grid)[0]
+    fallback = moves[0] if moves else all_moves[0]
 
     best_move = fallback
     best_val = -INF
@@ -383,10 +493,13 @@ def choose_root_move(
 
     for mv in moves:
         if perf_counter() >= deadline:
-            break
+            raise SearchTimeout
+
         apply_move(grid, mv, me)
-        val = -minimax(grid, depth - 1, -beta, -alpha, other(me), me, deadline, topk_root, topk_reply, endgame_threshold)
-        undo_move(grid, mv)
+        try:
+            val = -minimax(grid, depth - 1, -beta, -alpha, other(me), me, deadline, topk_root, topk_reply, endgame_threshold)
+        finally:
+            undo_move(grid, mv)
 
         if val > best_val:
             best_val = val
@@ -401,7 +514,8 @@ class SmartPlayer(Player):
     def play(self, board: HexBoard) -> tuple:
         grid = board.board
         me = self.player_id
-        deadline = perf_counter() + TIME_BUDGET
+
+        deadline = perf_counter() + TIME_BUDGET - 0.03
 
         n = len(grid)
         fallback: Optional[Tuple[int, int]] = None
@@ -412,19 +526,42 @@ class SmartPlayer(Player):
                     break
             if fallback is not None:
                 break
+
         if fallback is None:
             return (0, 0)
 
         empties = count_empty(grid)
-        topk_root, topk_reply, depth = choose_params(n, empties)
+        topk_root, topk_reply = choose_params(n, empties)
+
+        best_move = fallback
+        depth = 1
 
         try:
-            mv = choose_root_move(grid, me, deadline, depth, topk_root, topk_reply, endgame_threshold=12)
-            r, c = mv
-            if not (0 <= r < n and 0 <= c < n) or grid[r][c] != 0:
-                return fallback
-            return mv
+            while True:
+                if perf_counter() >= deadline:
+                    break
+
+                iter_start = perf_counter()
+
+                mv = choose_root_move(grid, me, deadline, depth,topk_root, topk_reply, endgame_threshold=12)
+
+                r, c = mv
+                if 0 <= r < n and 0 <= c < n and grid[r][c] == 0:
+                    best_move = mv
+
+                iter_time = perf_counter() - iter_start
+                remaining = deadline - perf_counter()
+
+                depth += 1
+
+                if remaining <= 0:
+                    break
+                if iter_time * 1.6 > remaining:
+                    break
+
+            return best_move
+
         except SearchTimeout:
-            return fallback
+            return best_move
         except Exception:
-            return fallback
+            return best_move
