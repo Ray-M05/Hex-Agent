@@ -280,7 +280,7 @@ def evaluate(grid: List[List[int]], pid: int) -> int:
     support_pid = support_potential(grid, pid)
     support_opp = support_potential(grid, opp)
 
-    return 8 * d_opp - 12 * d_pid + (support_pid - support_opp)
+    return 10 * (d_opp - d_pid) + (support_pid - support_opp)
 
 
 def fast_move_score(
